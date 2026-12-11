@@ -7,7 +7,6 @@ def main() -> None:
     model = YOLO("yolo26n.pt")  # También puedes usar "yolo11n.pt" o "yolov8n.pt"
 
     # 2. Ejecutar inferencia controlando umbral de confianza (conf) y solapamiento (iou)
-    #source_image = "https://ultralytics.com/images/bus.jpg"
     source_image = "D:\Programacion\Python\PercepcionComputacional\S15\images_02.jpg"
     results = model.predict(source=source_image, conf=0.35, iou=0.50, save=True)
 
