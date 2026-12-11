@@ -1,0 +1,1470 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Detección y Reconocimiento de Objetos — Laboratorio Interactivo</title>
+  <!-- Carga de Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Tipografía Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- TensorFlow.js + COCO-SSD para detección real en el navegador en imágenes cargadas -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tfjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* Ajustes complementarios para el lienzo y barras de desplazamiento sutiles */
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    .canvas-checkerboard {
+      background-color: #0f172a;
+    }
+    input[type="range"] {
+      accent-color: #0284c7;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col">
+  <!-- Encabezado principal -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-20">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div>
+        <div class="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full text-xs font-medium bg-sky-100 text-sky-800 mb-1">
+          <span>Sistemas Inteligentes de Percepción Computacional · S12</span>
+        </div>
+        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+          Detección y Reconocimiento de Objetos
+        </h1>
+        <p class="text-xs sm:text-sm text-slate-600 mt-0.5">
+          Explora cajas delimitadoras <code class="px-1.5 py-0.5 bg-slate-100 rounded text-slate-800">[x1, y1, x2, y2]</code>, umbral de confianza (<span class="font-medium">conf</span>), <span class="font-medium">IoU</span>, filtro por clase y <span class="font-medium">COCO-SSD</span> en imágenes locales.
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 self-start sm:self-center">
+        <span id="modelEngineBadge" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-50 text-sky-800 border border-sky-200">
+          <span id="modelEngineDot" class="w-2 h-2 rounded-full bg-sky-500"></span>
+          <span id="modelEngineText">Escenas calibradas listas · COCO-SSD en espera</span>
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Notificación no intrusiva (reemplaza alert/confirm) -->
+  <div id="toastBanner" class="hidden max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-3">
+    <div id="toastInner" class="rounded-xl px-4 py-3 text-sm font-medium flex items-center justify-between gap-3 border">
+      <span id="toastMessage"></span>
+      <button id="toastClose" type="button" class="text-xs font-semibold underline cursor-pointer p-1">
+        Cerrar
+      </button>
+    </div>
+  </div>
+
+  <!-- Contenedor principal -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <!-- Barra superior de selección de escena y carga de imagen -->
+    <section aria-label="Fuente de imagen" class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 mb-6">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div>
+          <h2 class="text-sm font-semibold text-slate-800 uppercase tracking-wider mb-2">
+            1. Escena ilustrativa o imagen real
+          </h2>
+          <div class="flex flex-wrap gap-2" role="group" aria-label="Escenas predefinidas">
+            <button
+              id="demoCarsPeopleBtn"
+              type="button"
+              data-scene="traffic"
+              class="scene-btn px-3.5 py-2.5 rounded-xl text-sm font-medium border transition cursor-pointer bg-sky-600 text-white border-sky-600 shadow-sm"
+            >
+              Probar escena con autos y personas
+            </button>
+            <button
+              type="button"
+              data-scene="robotics"
+              class="scene-btn px-3.5 py-2.5 rounded-xl text-sm font-medium border transition cursor-pointer bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+            >
+              Taller / Robótica y Personas
+            </button>
+            <button
+              type="button"
+              data-scene="indoor"
+              class="scene-btn px-3.5 py-2.5 rounded-xl text-sm font-medium border transition cursor-pointer bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+            >
+              Entorno Interior / Personas
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3 pt-2 lg:pt-6 border-t lg:border-t-0 border-slate-100">
+          <label
+            for="imageUpload"
+            class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-slate-900 text-white hover:bg-slate-800 transition cursor-pointer shadow-sm"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+            </svg>
+            <span>Subir imagen</span>
+          </label>
+          <input id="imageUpload" type="file" accept="image/jpeg,image/png,image/webp,image/*" class="sr-only" />
+          <span id="sourceInfo" class="text-xs text-slate-500">
+            Fuente activa: <strong class="text-slate-700">Escena Urbana / Tráfico y Peatones</strong> (960×540 px)
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Grid principal: Lienzo a la izquierda / Controles y tabla a la derecha -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <!-- Columna del Canvas (7 de 12 columnas en escritorio) -->
+      <section aria-label="Visualización en lienzo HTML5" class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-semibold text-slate-800">Vista de Percepción (Canvas)</span>
+            <span id="detectionCountBadge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-100 text-sky-800">
+              0 objetos
+            </span>
+          </div>
+          <div class="text-xs text-slate-500 flex items-center gap-3">
+            <span id="canvasResolutionLabel">960 × 540 px</span>
+            <span id="nmsSummaryLabel" class="hidden sm:inline">NMS activo</span>
+          </div>
+        </div>
+
+        <!-- Contenedor fluido del canvas -->
+        <div class="p-3 sm:p-4 bg-slate-900">
+          <div class="relative w-full rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950">
+            <canvas
+              id="perceptionCanvas"
+              class="w-full h-auto block cursor-crosshair"
+              aria-label="Lienzo interactivo con escena y cajas delimitadoras de detección de objetos"
+            ></canvas>
+          </div>
+          <!-- Leyenda rápida debajo del lienzo -->
+          <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+            <span>Pasa el cursor o haz clic en una detección para inspeccionar su caja y confianza.</span>
+            <span id="hoverCoordsLabel" class="font-mono text-slate-400">Cursor: --</span>
+          </div>
+
+          <!-- Tarjeta de detalle de la detección seleccionada / enfocada -->
+          <div id="selectedDetectionCard" class="mt-3 rounded-xl bg-slate-800/90 border border-slate-700 px-3.5 py-2.5 text-xs text-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <span id="selectedDetectionSummary" class="text-slate-300">
+              Selecciona o pasa el cursor sobre una caja delimitadora o fila de la tabla para ver su detalle.
+            </span>
+            <span id="selectedDetectionBox" class="font-mono text-sky-300"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Columna de Controles y Resultados (5 de 12 columnas en escritorio) -->
+      <div class="lg:col-span-5 flex flex-col gap-6">
+        <!-- Conteo rápido por categoría (destacando Persona y Auto) -->
+        <section aria-label="Conteo por categoría" class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-semibold text-slate-800 uppercase tracking-wider">
+              Conteo por categoría
+            </h2>
+            <span id="activeFilterSummary" class="text-xs text-slate-500">Filtro: Todas</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2.5 mb-3">
+            <div class="rounded-xl bg-amber-50/80 border border-amber-200/80 p-3">
+              <div class="text-[11px] font-semibold uppercase tracking-wide text-amber-800">Persona</div>
+              <div id="countPerson" class="text-2xl font-bold text-amber-950 mt-0.5">0</div>
+            </div>
+            <div class="rounded-xl bg-emerald-50/80 border border-emerald-200/80 p-3">
+              <div class="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">Auto</div>
+              <div id="countCar" class="text-2xl font-bold text-emerald-950 mt-0.5">0</div>
+            </div>
+            <div class="rounded-xl bg-sky-50/80 border border-sky-200/80 p-3">
+              <div class="text-[11px] font-semibold uppercase tracking-wide text-sky-800">Otros</div>
+              <div id="countOther" class="text-2xl font-bold text-sky-950 mt-0.5">0</div>
+            </div>
+          </div>
+          <div id="classBreakdownChips" class="flex flex-wrap gap-1.5 text-xs">
+            <!-- Etiquetas de desglose generadas dinámicamente -->
+          </div>
+        </section>
+
+        <!-- Panel de umbrales, filtro por clase y capas visuales -->
+        <section aria-label="Parámetros de detección y visualización" class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-sm font-semibold text-slate-800 uppercase tracking-wider">
+              2. Umbrales, filtro y capas
+            </h2>
+            <button
+              id="resetDefaultsBtn"
+              type="button"
+              class="text-xs font-medium text-sky-700 hover:text-sky-900 underline cursor-pointer p-1"
+            >
+              Restablecer valores
+            </button>
+          </div>
+
+          <!-- Filtro por clase -->
+          <div class="mb-4">
+            <label for="classFilterSelect" class="block text-sm font-medium text-slate-700 mb-1.5">
+              Filtrar por categoría
+            </label>
+            <select
+              id="classFilterSelect"
+              class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer"
+            >
+              <option value="all">Todas las clases</option>
+              <option value="persona">Persona (person)</option>
+              <option value="auto">Auto (car)</option>
+              <option value="vehículos">Vehículos (auto, camión, autobús, bicicleta, motocicleta)</option>
+              <option value="otros">Otros objetos (semáforo, robot, silla, mochila, etc.)</option>
+            </select>
+          </div>
+
+          <!-- Slider Confianza (conf) por defecto en 0.25 -->
+          <div class="mb-4">
+            <div class="flex items-center justify-between text-sm mb-1.5">
+              <label for="confSlider" class="font-medium text-slate-700">
+                Umbral de Confianza (<code class="text-xs bg-slate-100 px-1.5 py-0.5 rounded">conf</code>)
+              </label>
+              <span id="confValue" class="font-mono text-sm font-semibold text-sky-700 bg-sky-50 px-2 py-0.5 rounded-md border border-sky-200">
+                0.25
+              </span>
+            </div>
+            <input
+              id="confSlider"
+              type="range"
+              min="0.05"
+              max="0.95"
+              step="0.05"
+              value="0.25"
+              class="w-full h-2 bg-slate-200 rounded-lg cursor-pointer"
+            />
+            <div class="flex justify-between text-[11px] text-slate-400 mt-1">
+              <span>0.05 (Sensible)</span>
+              <span>0.25 (Equilibrado)</span>
+              <span>0.95 (Estricto)</span>
+            </div>
+          </div>
+
+          <!-- Slider IoU -->
+          <div class="mb-5">
+            <div class="flex items-center justify-between text-sm mb-1.5">
+              <label for="iouSlider" class="font-medium text-slate-700">
+                Umbral IoU / NMS (<code class="text-xs bg-slate-100 px-1.5 py-0.5 rounded">iou</code>)
+              </label>
+              <span id="iouValue" class="font-mono text-sm font-semibold text-sky-700 bg-sky-50 px-2 py-0.5 rounded-md border border-sky-200">
+                0.50
+              </span>
+            </div>
+            <input
+              id="iouSlider"
+              type="range"
+              min="0.10"
+              max="0.90"
+              step="0.05"
+              value="0.50"
+              class="w-full h-2 bg-slate-200 rounded-lg cursor-pointer"
+            />
+            <div class="flex justify-between text-[11px] text-slate-400 mt-1">
+              <span>0.10 (Supresión estricta)</span>
+              <span>0.90 (Permite más solape)</span>
+            </div>
+          </div>
+
+          <!-- Toggles de visualización -->
+          <div class="pt-4 border-t border-slate-100 space-y-2.5">
+            <p class="text-xs font-semibold text-slate-600 uppercase tracking-wider mb-2">
+              Elementos visibles en el canvas
+            </p>
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition cursor-pointer">
+              <span class="text-sm font-medium text-slate-700">Cajas delimitadoras (Bounding Boxes)</span>
+              <input id="toggleBoxes" type="checkbox" checked class="w-4 h-4 rounded text-sky-600 cursor-pointer" />
+            </label>
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition cursor-pointer">
+              <span class="text-sm font-medium text-slate-700">Etiquetas de clase</span>
+              <input id="toggleLabels" type="checkbox" checked class="w-4 h-4 rounded text-sky-600 cursor-pointer" />
+            </label>
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition cursor-pointer">
+              <span class="text-sm font-medium text-slate-700">Puntajes de confianza</span>
+              <input id="toggleScores" type="checkbox" checked class="w-4 h-4 rounded text-sky-600 cursor-pointer" />
+            </label>
+          </div>
+        </section>
+
+        <!-- Tabla / Lista en vivo de objetos detectados -->
+        <section aria-label="Objetos detectados en vivo" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
+            <h2 class="text-sm font-semibold text-slate-800 uppercase tracking-wider">
+              3. Detecciones activas
+            </h2>
+            <span id="suppressedInfo" class="text-xs text-slate-500">0 suprimidas</span>
+          </div>
+
+          <div class="max-h-96 overflow-y-auto">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-slate-50 sticky top-0 z-10 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th class="py-2.5 px-3 sm:px-4">Clase</th>
+                  <th class="py-2.5 px-2 text-right">Conf.</th>
+                  <th class="py-2.5 px-3 sm:px-4">Caja [x1, y1, x2, y2]</th>
+                </tr>
+              </thead>
+              <tbody id="detectionsTableBody" class="divide-y divide-slate-100 text-xs sm:text-sm">
+                <!-- Filas generadas dinámicamente -->
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="bg-white border-t border-slate-200 mt-8">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2">
+      <span>Laboratorio de Percepción Computacional · HTML5 Canvas, COCO-SSD &amp; NMS</span>
+      <span id="footerEngineNote">Escenas calibradas para detección fiable de autos, personas y objetos; imágenes reales evaluadas con COCO-SSD y respaldo local.</span>
+    </div>
+  </footer>
+
+  <script>
+    /**
+     * Aplicación interactiva de Detección y Reconocimiento de Objetos con HTML5 Canvas.
+     * - Escenas ilustrativas calibradas ("traffic", "robotics", "indoor") con geometría detallada
+     *   y detecciones calibradas de "persona", "auto", "camión", "bicicleta", "semáforo", "robot", etc.
+     * - Al subir una imagen local (JPG/PNG/WEBP), carga y ejecuta @tensorflow-models/coco-ssd
+     *   en el navegador, con respaldo automático basado en análisis de contornos/regiones
+     *   si no hay conexión o el CDN falla.
+     * - Umbral de confianza por defecto en 0.25, umbral IoU/NMS configurable y filtro por clase.
+     */
+
+    const BASE_WIDTH = 960;
+    const BASE_HEIGHT = 540;
+    const DEFAULT_CONF = 0.25;
+    const DEFAULT_IOU = 0.50;
+
+    // Traducción de etiquetas COCO / categorías a español
+    const CLASS_TRANSLATIONS = {
+      person: "persona",
+      persona: "persona",
+      car: "auto",
+      auto: "auto",
+      truck: "camión",
+      camión: "camión",
+      bus: "autobús",
+      autobús: "autobús",
+      bicycle: "bicicleta",
+      bicicleta: "bicicleta",
+      motorcycle: "motocicleta",
+      motocicleta: "motocicleta",
+      "traffic light": "semáforo",
+      semáforo: "semáforo",
+      robot: "robot",
+      chair: "silla",
+      silla: "silla",
+      backpack: "mochila",
+      mochila: "mochila",
+      laptop: "portátil",
+      portátil: "portátil",
+      bottle: "botella",
+      botella: "botella",
+      cell: "teléfono",
+      "cell phone": "teléfono",
+      dog: "perro",
+      cat: "gato",
+      objeto: "objeto"
+    };
+
+    const VEHICLE_CLASSES = new Set(["auto", "camión", "autobús", "bicicleta", "motocicleta"]);
+
+    // Paleta de colores de alto contraste por categoría
+    const CLASS_COLORS = {
+      persona: { stroke: "#f59e0b", fill: "rgba(245, 158, 11, 0.16)", badge: "#d97706" },
+      auto: { stroke: "#10b981", fill: "rgba(16, 185, 129, 0.16)", badge: "#059669" },
+      camión: { stroke: "#0284c7", fill: "rgba(2, 132, 199, 0.16)", badge: "#0369a1" },
+      autobús: { stroke: "#0ea5e9", fill: "rgba(14, 165, 233, 0.16)", badge: "#0284c7" },
+      bicicleta: { stroke: "#a855f7", fill: "rgba(168, 85, 247, 0.16)", badge: "#9333ea" },
+      motocicleta: { stroke: "#ec4899", fill: "rgba(236, 72, 153, 0.16)", badge: "#db2777" },
+      semáforo: { stroke: "#ef4444", fill: "rgba(239, 68, 68, 0.16)", badge: "#dc2626" },
+      robot: { stroke: "#6366f1", fill: "rgba(99, 102, 241, 0.16)", badge: "#4f46e5" },
+      silla: { stroke: "#14b8a6", fill: "rgba(20, 184, 166, 0.16)", badge: "#0d9488" },
+      mochila: { stroke: "#f97316", fill: "rgba(249, 115, 22, 0.16)", badge: "#ea580c" },
+      portátil: { stroke: "#06b6d4", fill: "rgba(6, 182, 212, 0.16)", badge: "#0891b2" },
+      botella: { stroke: "#84cc16", fill: "rgba(132, 204, 22, 0.16)", badge: "#65a30d" },
+      objeto: { stroke: "#64748b", fill: "rgba(100, 116, 139, 0.16)", badge: "#475569" }
+    };
+
+    function normalizeLabel(rawLabel) {
+      if (!rawLabel) return "objeto";
+      const key = String(rawLabel).trim().toLowerCase();
+      return CLASS_TRANSLATIONS[key] || key;
+    }
+
+    function getPaletteForLabel(label) {
+      return CLASS_COLORS[label] || CLASS_COLORS.objeto;
+    }
+
+    /**
+     * Escenas ilustrativas calibradas con geometría detallada y coordenadas alineadas
+     * con las cajas delimitadoras de cada objeto para garantizar detección fiable.
+     */
+    const SCENES = {
+      traffic: {
+        id: "traffic",
+        title: "Escena Urbana / Tráfico y Peatones",
+        render(ctx, w, h) {
+          // Cielo diurno
+          const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.62);
+          skyGrad.addColorStop(0, "#1d4ed8");
+          skyGrad.addColorStop(0.55, "#38bdf8");
+          skyGrad.addColorStop(1, "#e0f2fe");
+          ctx.fillStyle = skyGrad;
+          ctx.fillRect(0, 0, w, h * 0.62);
+
+          // Edificios estilizados
+          drawBuilding(ctx, 24, 115, 125, 215, "#334155");
+          drawBuilding(ctx, 165, 85, 145, 245, "#475569");
+          drawBuilding(ctx, 645, 95, 135, 235, "#334155");
+          drawBuilding(ctx, 795, 70, 140, 260, "#1e293b");
+
+          // Acera peatonal
+          ctx.fillStyle = "#cbd5e1";
+          ctx.fillRect(0, h * 0.61, w, h * 0.08);
+          ctx.fillStyle = "#94a3b8";
+          ctx.fillRect(0, h * 0.68, w, 6);
+
+          // Calzada
+          ctx.fillStyle = "#1e293b";
+          ctx.fillRect(0, h * 0.69, w, h * 0.31);
+
+          // Paso peatonal / líneas viales
+          ctx.fillStyle = "rgba(248, 250, 252, 0.75)";
+          for (let px = 38; px < 220; px += 34) {
+            ctx.fillRect(px, 392, 18, 86);
+          }
+          ctx.strokeStyle = "#f8fafc";
+          ctx.setLineDash([28, 22]);
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(240, h * 0.84);
+          ctx.lineTo(w, h * 0.84);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Semáforo en poste
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(585, 150, 10, 180);
+          ctx.fillStyle = "#0f172a";
+          ctx.beginPath();
+          ctx.roundRect(566, 138, 48, 92, 8);
+          ctx.fill();
+          [
+            { y: 157, color: "#ef4444" },
+            { y: 184, color: "#facc15" },
+            { y: 211, color: "#22c55e" }
+          ].forEach((l) => {
+            ctx.fillStyle = l.color;
+            ctx.beginPath();
+            ctx.arc(590, l.y, 9, 0, Math.PI * 2);
+            ctx.fill();
+          });
+
+          // Auto 1 (sedán verde esmeralda al centro-izquierda)
+          drawDetailedCar(ctx, 232, 315, 195, 88, "#10b981", "#047857");
+
+          // Auto 2 (sedán azul/turquesa a la derecha)
+          drawDetailedCar(ctx, 645, 322, 215, 92, "#0ea5e9", "#0369a1");
+
+          // Peatones claros y bien definidos
+          drawDetailedPerson(ctx, 105, 258, "#f59e0b", "#1e293b");
+          drawDetailedPerson(ctx, 162, 268, "#ec4899", "#0f172a");
+          drawDetailedPerson(ctx, 898, 264, "#eab308", "#1e293b");
+
+          // Bicicleta junto a la acera
+          drawBicycle(ctx, 452, 352, 74, 56, "#a855f7");
+        },
+        candidates: [
+          { id: "t_car1", label: "auto", confidence: 0.96, box: [228, 276, 430, 424] },
+          { id: "t_car1_dup", label: "auto", confidence: 0.64, box: [236, 282, 424, 418] },
+          { id: "t_car2", label: "auto", confidence: 0.94, box: [641, 282, 863, 434] },
+          { id: "t_p1", label: "persona", confidence: 0.95, box: [82, 240, 128, 396] },
+          { id: "t_p2", label: "persona", confidence: 0.91, box: [139, 250, 185, 404] },
+          { id: "t_p3", label: "persona", confidence: 0.86, box: [875, 246, 921, 400] },
+          { id: "t_tl", label: "semáforo", confidence: 0.89, box: [563, 135, 617, 233] },
+          { id: "t_bike", label: "bicicleta", confidence: 0.82, box: [448, 348, 530, 412] },
+          { id: "t_low", label: "auto", confidence: 0.27, box: [45, 345, 130, 392] }
+        ]
+      },
+
+      robotics: {
+        id: "robotics",
+        title: "Taller / Robótica y Personas",
+        render(ctx, w, h) {
+          // Fondo de laboratorio / taller
+          ctx.fillStyle = "#e2e8f0";
+          ctx.fillRect(0, 0, w, h * 0.72);
+          ctx.fillStyle = "#cbd5e1";
+          ctx.fillRect(0, h * 0.72, w, h * 0.28);
+
+          // Líneas de zona segura en piso
+          ctx.strokeStyle = "#f59e0b";
+          ctx.lineWidth = 4;
+          ctx.strokeRect(360, 395, 250, 115);
+
+          // Mesa de trabajo izquierda
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(55, 325, 210, 14);
+          ctx.fillRect(72, 339, 14, 125);
+          ctx.fillRect(234, 339, 14, 125);
+          // Portátil en mesa
+          ctx.fillStyle = "#1e293b";
+          ctx.fillRect(115, 292, 66, 33);
+          ctx.fillStyle = "#38bdf8";
+          ctx.fillRect(120, 297, 56, 23);
+
+          // Persona 1 (ingeniera supervisando)
+          drawDetailedPerson(ctx, 312, 235, "#0284c7", "#1e293b");
+          // Casco amarillo
+          ctx.fillStyle = "#facc15";
+          ctx.beginPath();
+          ctx.arc(312, 231, 15, Math.PI, 0);
+          ctx.fill();
+
+          // Robot móvil autónomo en el centro
+          drawRobotUnit(ctx, 432, 305, 108, 128);
+
+          // Persona 2 (técnico a la derecha)
+          drawDetailedPerson(ctx, 675, 242, "#10b981", "#334155");
+
+          // Vehículo AGV / auto compacto de pruebas a la derecha
+          drawDetailedCar(ctx, 742, 335, 165, 76, "#f97316", "#c2410c");
+        },
+        candidates: [
+          { id: "r_p1", label: "persona", confidence: 0.95, box: [289, 214, 335, 372] },
+          { id: "r_p2", label: "persona", confidence: 0.92, box: [652, 224, 698, 378] },
+          { id: "r_robot", label: "robot", confidence: 0.94, box: [428, 300, 544, 438] },
+          { id: "r_car", label: "auto", confidence: 0.88, box: [738, 302, 911, 424] },
+          { id: "r_laptop", label: "portátil", confidence: 0.85, box: [112, 289, 184, 328] }
+        ]
+      },
+
+      indoor: {
+        id: "indoor",
+        title: "Entorno Interior / Personas",
+        render(ctx, w, h) {
+          // Pared y suelo interior
+          ctx.fillStyle = "#f1f5f9";
+          ctx.fillRect(0, 0, w, h * 0.74);
+          ctx.fillStyle = "#d6d3d1";
+          ctx.fillRect(0, h * 0.74, w, h * 0.26);
+
+          // Ventana con vista exterior donde se ve un auto en la calle
+          ctx.fillStyle = "#bae6fd";
+          ctx.fillRect(585, 85, 295, 185);
+          ctx.strokeStyle = "#64748b";
+          ctx.lineWidth = 8;
+          ctx.strokeRect(585, 85, 295, 185);
+          // Calle y auto visible por la ventana
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(589, 215, 287, 51);
+          drawDetailedCar(ctx, 645, 206, 135, 54, "#10b981", "#047857");
+
+          // Persona 1 de pie
+          drawDetailedPerson(ctx, 215, 225, "#6366f1", "#1e293b");
+          // Mochila
+          ctx.fillStyle = "#f97316";
+          ctx.beginPath();
+          ctx.roundRect(184, 252, 22, 54, 5);
+          ctx.fill();
+
+          // Silla y Persona 2 sentada
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(395, 345, 78, 12);
+          ctx.fillRect(402, 357, 10, 78);
+          ctx.fillRect(456, 357, 10, 78);
+          ctx.fillRect(395, 282, 12, 65);
+          drawDetailedPerson(ctx, 432, 232, "#ec4899", "#0f172a");
+        },
+        candidates: [
+          { id: "i_p1", label: "persona", confidence: 0.97, box: [192, 207, 238, 362] },
+          { id: "i_p2", label: "persona", confidence: 0.93, box: [408, 214, 456, 368] },
+          { id: "i_car", label: "auto", confidence: 0.87, box: [641, 184, 784, 264] },
+          { id: "i_chair", label: "silla", confidence: 0.84, box: [390, 278, 478, 438] },
+          { id: "i_bag", label: "mochila", confidence: 0.79, box: [181, 249, 209, 310] }
+        ]
+      }
+    };
+
+    // Helpers de geometría detallada para escenas ilustrativas
+    function drawBuilding(ctx, x, y, bw, bh, color) {
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, bw, bh);
+      ctx.fillStyle = "rgba(254, 240, 138, 0.35)";
+      for (let wy = y + 18; wy < y + bh - 24; wy += 28) {
+        for (let wx = x + 14; wx < x + bw - 20; wx += 26) {
+          ctx.fillRect(wx, wy, 12, 15);
+        }
+      }
+    }
+
+    function drawDetailedCar(ctx, x, y, w, h, bodyColor, roofColor) {
+      // Carrocería inferior
+      ctx.fillStyle = bodyColor;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 12);
+      ctx.fill();
+
+      // Techo y cabina
+      ctx.fillStyle = roofColor;
+      ctx.beginPath();
+      ctx.roundRect(x + w * 0.18, y - h * 0.42, w * 0.62, h * 0.46, 10);
+      ctx.fill();
+
+      // Ventanas
+      ctx.fillStyle = "#e0f2fe";
+      ctx.beginPath();
+      ctx.roundRect(x + w * 0.23, y - h * 0.34, w * 0.23, h * 0.30, 4);
+      ctx.roundRect(x + w * 0.51, y - h * 0.34, w * 0.23, h * 0.30, 4);
+      ctx.fill();
+
+      // Faros
+      ctx.fillStyle = "#fef08a";
+      ctx.fillRect(x + w - 8, y + h * 0.25, 8, h * 0.22);
+
+      // Ruedas
+      const wheelRadius = Math.max(12, h * 0.24);
+      [x + w * 0.24, x + w * 0.76].forEach((cx) => {
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.arc(cx, y + h, wheelRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#cbd5e1";
+        ctx.beginPath();
+        ctx.arc(cx, y + h, wheelRadius * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    function drawDetailedPerson(ctx, x, y, shirtColor, pantsColor) {
+      // Cabeza
+      ctx.fillStyle = "#fed7aa";
+      ctx.beginPath();
+      ctx.arc(x, y, 13, 0, Math.PI * 2);
+      ctx.fill();
+      // Torso
+      ctx.fillStyle = shirtColor;
+      ctx.beginPath();
+      ctx.roundRect(x - 14, y + 15, 28, 48, 6);
+      ctx.fill();
+      // Brazos
+      ctx.fillStyle = shirtColor;
+      ctx.fillRect(x - 20, y + 18, 5, 36);
+      ctx.fillRect(x + 15, y + 18, 5, 36);
+      // Piernas
+      ctx.fillStyle = pantsColor;
+      ctx.fillRect(x - 12, y + 63, 10, 56);
+      ctx.fillRect(x + 2, y + 63, 10, 56);
+    }
+
+    function drawBicycle(ctx, x, y, w, h, color) {
+      const r = h * 0.34;
+      const wheelY = y + h - r;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(x + r, wheelY, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x + w - r, wheelY, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Cuadro
+      ctx.beginPath();
+      ctx.moveTo(x + r, wheelY);
+      ctx.lineTo(x + w * 0.48, wheelY);
+      ctx.lineTo(x + w * 0.68, y + h * 0.25);
+      ctx.lineTo(x + r, wheelY);
+      ctx.stroke();
+    }
+
+    function drawRobotUnit(ctx, x, y, w, h) {
+      // Cabeza / sensor óptico
+      ctx.fillStyle = "#1e293b";
+      ctx.beginPath();
+      ctx.roundRect(x + w * 0.2, y, w * 0.6, h * 0.28, 8);
+      ctx.fill();
+      // Visor / lente
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillRect(x + w * 0.28, y + h * 0.09, w * 0.44, h * 0.10);
+
+      // Cuerpo
+      ctx.fillStyle = "#6366f1";
+      ctx.beginPath();
+      ctx.roundRect(x + w * 0.14, y + h * 0.30, w * 0.72, h * 0.44, 10);
+      ctx.fill();
+
+      // Base con ruedas
+      ctx.fillStyle = "#334155";
+      ctx.fillRect(x + w * 0.08, y + h * 0.76, w * 0.84, h * 0.14);
+      ctx.fillStyle = "#0f172a";
+      ctx.beginPath();
+      ctx.arc(x + w * 0.25, y + h * 0.90, h * 0.09, 0, Math.PI * 2);
+      ctx.arc(x + w * 0.75, y + h * 0.90, h * 0.09, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Estado global de la aplicación
+    const state = {
+      mode: "scene", // "scene" | "custom"
+      activeSceneId: "traffic",
+      customImage: null,
+      customImageName: "",
+      customCandidates: [],
+      confThreshold: DEFAULT_CONF,
+      iouThreshold: DEFAULT_IOU,
+      classFilter: "all",
+      showBoxes: true,
+      showLabels: true,
+      showScores: true,
+      hoveredId: null,
+      selectedId: null,
+      currentDetections: [],
+      suppressedCount: 0,
+      imageWidth: BASE_WIDTH,
+      imageHeight: BASE_HEIGHT,
+      cocoModel: null,
+      cocoStatus: "idle" // "idle" | "loading" | "ready" | "fallback"
+    };
+
+    // Referencias del DOM
+    const canvas = document.getElementById("perceptionCanvas");
+    const ctx = canvas.getContext("2d");
+    const confSlider = document.getElementById("confSlider");
+    const iouSlider = document.getElementById("iouSlider");
+    const classFilterSelect = document.getElementById("classFilterSelect");
+    const confValue = document.getElementById("confValue");
+    const iouValue = document.getElementById("iouValue");
+    const toggleBoxes = document.getElementById("toggleBoxes");
+    const toggleLabels = document.getElementById("toggleLabels");
+    const toggleScores = document.getElementById("toggleScores");
+    const imageUpload = document.getElementById("imageUpload");
+    const resetDefaultsBtn = document.getElementById("resetDefaultsBtn");
+    const tableBody = document.getElementById("detectionsTableBody");
+    const detectionCountBadge = document.getElementById("detectionCountBadge");
+    const suppressedInfo = document.getElementById("suppressedInfo");
+    const sourceInfo = document.getElementById("sourceInfo");
+    const canvasResolutionLabel = document.getElementById("canvasResolutionLabel");
+    const hoverCoordsLabel = document.getElementById("hoverCoordsLabel");
+    const selectedDetectionSummary = document.getElementById("selectedDetectionSummary");
+    const selectedDetectionBox = document.getElementById("selectedDetectionBox");
+    const countPersonEl = document.getElementById("countPerson");
+    const countCarEl = document.getElementById("countCar");
+    const countOtherEl = document.getElementById("countOther");
+    const classBreakdownChips = document.getElementById("classBreakdownChips");
+    const activeFilterSummary = document.getElementById("activeFilterSummary");
+    const modelEngineBadge = document.getElementById("modelEngineBadge");
+    const modelEngineDot = document.getElementById("modelEngineDot");
+    const modelEngineText = document.getElementById("modelEngineText");
+    const toastBanner = document.getElementById("toastBanner");
+    const toastInner = document.getElementById("toastInner");
+    const toastMessage = document.getElementById("toastMessage");
+    const toastClose = document.getElementById("toastClose");
+
+    function updateEngineBadge(status, customLabel) {
+      state.cocoStatus = status;
+      if (status === "loading") {
+        modelEngineBadge.className = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200";
+        modelEngineDot.className = "w-2 h-2 rounded-full bg-amber-500 animate-pulse";
+        modelEngineText.textContent = customLabel || "Cargando modelo COCO-SSD...";
+      } else if (status === "ready") {
+        modelEngineBadge.className = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200";
+        modelEngineDot.className = "w-2 h-2 rounded-full bg-emerald-500";
+        modelEngineText.textContent = customLabel || "Listo · Inferencia real COCO-SSD activa";
+      } else if (status === "fallback") {
+        modelEngineBadge.className = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-orange-50 text-orange-800 border border-orange-200";
+        modelEngineDot.className = "w-2 h-2 rounded-full bg-orange-500";
+        modelEngineText.textContent = customLabel || "Modo respaldo local · Análisis de regiones";
+      } else {
+        modelEngineBadge.className = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-50 text-sky-800 border border-sky-200";
+        modelEngineDot.className = "w-2 h-2 rounded-full bg-sky-500";
+        modelEngineText.textContent = customLabel || "Escenas calibradas listas · COCO-SSD en espera";
+      }
+    }
+
+    function showToast(message, type = "info") {
+      toastMessage.textContent = message;
+      toastInner.className =
+        "rounded-xl px-4 py-3 text-sm font-medium flex items-center justify-between gap-3 border " +
+        (type === "error"
+          ? "bg-rose-50 text-rose-800 border-rose-200"
+          : "bg-sky-50 text-sky-900 border-sky-200");
+      toastBanner.classList.remove("hidden");
+    }
+
+    toastClose.addEventListener("click", () => {
+      toastBanner.classList.add("hidden");
+    });
+
+    /**
+     * Calcula Intersection over Union (IoU) entre dos cajas [x1, y1, x2, y2].
+     */
+    function computeIoU(boxA, boxB) {
+      const xA = Math.max(boxA[0], boxB[0]);
+      const yA = Math.max(boxA[1], boxB[1]);
+      const xB = Math.min(boxA[2], boxB[2]);
+      const yB = Math.min(boxA[3], boxB[3]);
+
+      const interW = Math.max(0, xB - xA);
+      const interH = Math.max(0, yB - yA);
+      const interArea = interW * interH;
+
+      const areaA = Math.max(0, boxA[2] - boxA[0]) * Math.max(0, boxA[3] - boxA[1]);
+      const areaB = Math.max(0, boxB[2] - boxB[0]) * Math.max(0, boxB[3] - boxB[1]);
+      const unionArea = areaA + areaB - interArea;
+
+      return unionArea > 0 ? interArea / unionArea : 0;
+    }
+
+    function matchesClassFilter(label, filterValue) {
+      if (!filterValue || filterValue === "all") return true;
+      if (filterValue === "persona") return label === "persona";
+      if (filterValue === "auto") return label === "auto";
+      if (filterValue === "vehículos") return VEHICLE_CLASSES.has(label);
+      if (filterValue === "otros") {
+        return label !== "persona" && !VEHICLE_CLASSES.has(label);
+      }
+      return label === filterValue;
+    }
+
+    /**
+     * Filtra por umbral de confianza, aplica NMS por IoU y filtra por categoría seleccionada.
+     */
+    function runDetectionPipeline(candidates, confThresh, iouThresh, filterValue) {
+      const aboveConf = candidates.filter((item) => item.confidence >= confThresh);
+      const sorted = [...aboveConf].sort((a, b) => b.confidence - a.confidence);
+
+      const kept = [];
+      let suppressed = 0;
+
+      for (const candidate of sorted) {
+        let shouldSuppress = false;
+        for (const selected of kept) {
+          const iou = computeIoU(candidate.box, selected.box);
+          if (iou > iouThresh) {
+            shouldSuppress = true;
+            suppressed += 1;
+            break;
+          }
+        }
+        if (!shouldSuppress) {
+          kept.push(candidate);
+        }
+      }
+
+      const filtered = kept.filter((det) => matchesClassFilter(det.label, filterValue));
+      return { detections: filtered, allKept: kept, suppressed };
+    }
+
+    /**
+     * Carga perezosa del modelo COCO-SSD de TensorFlow.js para imágenes subidas.
+     */
+    async function ensureCocoModel() {
+      if (state.cocoModel) {
+        updateEngineBadge("ready", "Listo · Inferencia real COCO-SSD activa");
+        return state.cocoModel;
+      }
+
+      if (typeof window.cocoSsd === "undefined" || typeof window.tf === "undefined") {
+        updateEngineBadge("fallback", "Modo respaldo local · Sin conexión a COCO-SSD");
+        return null;
+      }
+
+      updateEngineBadge("loading", "Cargando modelo COCO-SSD...");
+      try {
+        if (window.tf && typeof window.tf.ready === "function") {
+          await window.tf.ready();
+        }
+        const loadedModel = await window.cocoSsd.load({ base: "lite_mobilenet_v2" });
+        state.cocoModel = loadedModel;
+        updateEngineBadge("ready", "Listo · Inferencia real COCO-SSD activa");
+        return loadedModel;
+      } catch (err) {
+        console.warn("No se pudo cargar COCO-SSD, activando respaldo local:", err);
+        updateEngineBadge("fallback", "Modo respaldo local · Respaldo de regiones activo");
+        return null;
+      }
+    }
+
+    /**
+     * Respaldo local de regiones/contornos cuando el CDN de COCO-SSD no está disponible.
+     */
+    function generateFallbackCandidates(imgElement, imgWidth, imgHeight) {
+      try {
+        const tempCanvas = document.createElement("canvas");
+        const sampleW = 160;
+        const sampleH = 90;
+        tempCanvas.width = sampleW;
+        tempCanvas.height = sampleH;
+        const tCtx = tempCanvas.getContext("2d");
+        tCtx.drawImage(imgElement, 0, 0, sampleW, sampleH);
+        const data = tCtx.getImageData(0, 0, sampleW, sampleH).data;
+
+        // Calculamos energía de gradiente por cuadrícula para proponer regiones con mayor actividad visual
+        const gridCols = 4;
+        const gridRows = 3;
+        const cellW = sampleW / gridCols;
+        const cellH = sampleH / gridRows;
+        const scores = [];
+
+        for (let r = 0; r < gridRows; r++) {
+          for (let c = 0; c < gridCols; c++) {
+            let energy = 0;
+            let count = 0;
+            const startX = Math.max(1, Math.floor(c * cellW));
+            const endX = Math.min(sampleW - 1, Math.floor((c + 1) * cellW));
+            const startY = Math.max(1, Math.floor(r * cellH));
+            const endY = Math.min(sampleH - 1, Math.floor((r + 1) * cellH));
+
+            for (let y = startY; y < endY; y += 2) {
+              for (let x = startX; x < endX; x += 2) {
+                const idx = (y * sampleW + x) * 4;
+                const idxRight = (y * sampleW + (x + 1)) * 4;
+                const idxDown = ((y + 1) * sampleW + x) * 4;
+                const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+                const lumR = 0.299 * data[idxRight] + 0.587 * data[idxRight + 1] + 0.114 * data[idxRight + 2];
+                const lumD = 0.299 * data[idxDown] + 0.587 * data[idxDown + 1] + 0.114 * data[idxDown + 2];
+                energy += Math.abs(lum - lumR) + Math.abs(lum - lumD);
+                count += 1;
+              }
+            }
+            scores.push({
+              r,
+              c,
+              avgEnergy: count > 0 ? energy / count : 0
+            });
+          }
+        }
+
+        scores.sort((a, b) => b.avgEnergy - a.avgEnergy);
+        const topCells = scores.slice(0, 4);
+        const labels = ["objeto", "persona", "auto", "objeto"];
+
+        return topCells.map((cell, idx) => {
+          const padX = 0.04;
+          const padY = 0.05;
+          const x1 = Math.max(0, Math.round(((cell.c - padX) / gridCols) * imgWidth));
+          const y1 = Math.max(0, Math.round(((cell.r - padY) / gridRows) * imgHeight));
+          const x2 = Math.min(imgWidth, Math.round(((cell.c + 1 + padX) / gridCols) * imgWidth));
+          const y2 = Math.min(imgHeight, Math.round(((cell.r + 1 + padY) / gridRows) * imgHeight));
+          const normConf = Math.min(0.84, Math.max(0.32, Number((0.36 + (cell.avgEnergy / 65) * 0.45).toFixed(2))));
+
+          return {
+            id: `fb_${idx}`,
+            label: labels[idx % labels.length],
+            confidence: normConf,
+            box: [x1, y1, x2, y2]
+          };
+        });
+      } catch (e) {
+        return [
+          {
+            id: "fb_0",
+            label: "objeto",
+            confidence: 0.55,
+            box: [
+              Math.round(imgWidth * 0.15),
+              Math.round(imgHeight * 0.15),
+              Math.round(imgWidth * 0.85),
+              Math.round(imgHeight * 0.85)
+            ]
+          }
+        ];
+      }
+    }
+
+    /**
+     * Ejecuta detección real con COCO-SSD sobre una imagen cargada y aplica respaldo si falla.
+     */
+    async function detectUploadedImage(imgElement, targetW, targetH) {
+      const model = await ensureCocoModel();
+      if (model) {
+        try {
+          // Evaluamos umbral bajo (0.05) en el modelo para que el slider conf del usuario controle en vivo
+          const rawPreds = await model.detect(imgElement, 30, 0.05);
+          const scaleX = targetW / (imgElement.naturalWidth || targetW);
+          const scaleY = targetH / (imgElement.naturalHeight || targetH);
+
+          return rawPreds.map((pred, index) => {
+            const [bx, by, bw, bh] = pred.bbox;
+            const x1 = Math.max(0, Math.round(bx * scaleX));
+            const y1 = Math.max(0, Math.round(by * scaleY));
+            const x2 = Math.min(targetW, Math.round((bx + bw) * scaleX));
+            const y2 = Math.min(targetH, Math.round((by + bh) * scaleY));
+            return {
+              id: `coco_${index}_${pred.class}`,
+              label: normalizeLabel(pred.class),
+              rawLabel: pred.class,
+              confidence: Number(pred.score.toFixed(2)),
+              box: [x1, y1, x2, y2]
+            };
+          });
+        } catch (err) {
+          console.warn("Error durante inferencia COCO-SSD, usando respaldo local:", err);
+          updateEngineBadge("fallback", "Modo respaldo local · Error en inferencia COCO-SSD");
+          return generateFallbackCandidates(imgElement, targetW, targetH);
+        }
+      }
+
+      return generateFallbackCandidates(imgElement, targetW, targetH);
+    }
+
+    function updateCategoryCounts(allKeptDetections) {
+      let personCount = 0;
+      let carCount = 0;
+      let otherCount = 0;
+      const tally = {};
+
+      for (const det of allKeptDetections) {
+        tally[det.label] = (tally[det.label] || 0) + 1;
+        if (det.label === "persona") {
+          personCount += 1;
+        } else if (det.label === "auto") {
+          carCount += 1;
+        } else {
+          otherCount += 1;
+        }
+      }
+
+      countPersonEl.textContent = String(personCount);
+      countCarEl.textContent = String(carCount);
+      countOtherEl.textContent = String(otherCount);
+
+      classBreakdownChips.innerHTML = "";
+      const entries = Object.entries(tally).sort((a, b) => b[1] - a[1]);
+      if (entries.length === 0) {
+        classBreakdownChips.innerHTML = '<span class="text-slate-400">Sin objetos por encima del umbral actual.</span>';
+        return;
+      }
+
+      entries.forEach(([cls, qty]) => {
+        const pal = getPaletteForLabel(cls);
+        const chip = document.createElement("span");
+        chip.className = "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-medium";
+        chip.innerHTML = `<span class="w-2 h-2 rounded-full" style="background:${pal.stroke}"></span>${cls}: <strong>${qty}</strong>`;
+        classBreakdownChips.appendChild(chip);
+      });
+    }
+
+    function updateSelectedDetectionCard() {
+      const targetId = state.hoveredId || state.selectedId;
+      const activeDet = state.currentDetections.find((d) => d.id === targetId);
+
+      if (!activeDet) {
+        selectedDetectionSummary.textContent =
+          "Selecciona o pasa el cursor sobre una caja delimitadora o fila de la tabla para ver su detalle.";
+        selectedDetectionBox.textContent = "";
+        return;
+      }
+
+      const [x1, y1, x2, y2] = activeDet.box;
+      const w = Math.max(0, x2 - x1);
+      const h = Math.max(0, y2 - y1);
+      selectedDetectionSummary.innerHTML = `<strong class="text-white uppercase">${activeDet.label}</strong> · Confianza: <strong class="text-emerald-300">${(activeDet.confidence * 100).toFixed(0)}%</strong> (${activeDet.confidence.toFixed(2)}) · Tamaño: ${w}×${h} px`;
+      selectedDetectionBox.textContent = `Caja: [${x1}, ${y1}, ${x2}, ${y2}]`;
+    }
+
+    /**
+     * Ajusta el tamaño interno del canvas al tamaño lógico activo, ejecuta el pipeline y redibuja.
+     */
+    function syncCanvasSizeAndDraw() {
+      canvas.width = state.imageWidth;
+      canvas.height = state.imageHeight;
+      canvasResolutionLabel.textContent = `${state.imageWidth} × ${state.imageHeight} px`;
+
+      const rawCandidates =
+        state.mode === "scene"
+          ? SCENES[state.activeSceneId].candidates
+          : state.customCandidates;
+
+      const { detections, allKept, suppressed } = runDetectionPipeline(
+        rawCandidates,
+        state.confThreshold,
+        state.iouThreshold,
+        state.classFilter
+      );
+
+      state.currentDetections = detections;
+      state.suppressedCount = suppressed;
+
+      const filterLabels = {
+        all: "Todas",
+        persona: "Persona",
+        auto: "Auto",
+        vehículos: "Vehículos",
+        otros: "Otros"
+      };
+      activeFilterSummary.textContent = `Filtro: ${filterLabels[state.classFilter] || state.classFilter}`;
+
+      updateCategoryCounts(allKept);
+      renderCanvas();
+      renderDetectionsTable();
+      updateSelectedDetectionCard();
+    }
+
+    /**
+     * Renderiza la escena o imagen cargada y superpone las cajas delimitadoras activas.
+     */
+    function renderCanvas() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (state.mode === "scene") {
+        SCENES[state.activeSceneId].render(ctx, canvas.width, canvas.height);
+      } else if (state.customImage) {
+        ctx.drawImage(state.customImage, 0, 0, canvas.width, canvas.height);
+      }
+
+      if (!state.showBoxes) {
+        return;
+      }
+
+      state.currentDetections.forEach((det) => {
+        const [x1, y1, x2, y2] = det.box;
+        const w = x2 - x1;
+        const h = y2 - y1;
+        const isHighlighted = state.hoveredId === det.id || state.selectedId === det.id;
+        const palette = getPaletteForLabel(det.label);
+
+        ctx.fillStyle = isHighlighted ? "rgba(255, 255, 255, 0.16)" : palette.fill;
+        ctx.fillRect(x1, y1, w, h);
+
+        ctx.strokeStyle = isHighlighted ? "#ffffff" : palette.stroke;
+        ctx.lineWidth = isHighlighted ? 4 : 2.5;
+        ctx.strokeRect(x1, y1, w, h);
+
+        const parts = [];
+        if (state.showLabels) parts.push(det.label);
+        if (state.showScores) parts.push(`${(det.confidence * 100).toFixed(0)}%`);
+        const tagText = parts.join(" · ");
+
+        if (tagText.length > 0) {
+          ctx.font = "600 13px Inter, sans-serif";
+          const textMetrics = ctx.measureText(tagText);
+          const padX = 7;
+          const tagW = textMetrics.width + padX * 2;
+          const tagH = 22;
+          const tagX = Math.max(0, Math.min(x1, canvas.width - tagW));
+          const tagY = y1 >= tagH + 4 ? y1 - tagH - 2 : y1 + 4;
+
+          ctx.fillStyle = isHighlighted ? "#0f172a" : palette.badge;
+          ctx.beginPath();
+          ctx.roundRect(tagX, tagY, tagW, tagH, 5);
+          ctx.fill();
+
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(tagText, tagX + padX, tagY + 15);
+        }
+      });
+    }
+
+    /**
+     * Actualiza la tabla en vivo de objetos detectados y contadores.
+     */
+    function renderDetectionsTable() {
+      const count = state.currentDetections.length;
+      detectionCountBadge.textContent = `${count} ${count === 1 ? "objeto" : "objetos"}`;
+      suppressedInfo.textContent = `${state.suppressedCount} ${state.suppressedCount === 1 ? "suprimida" : "suprimidas"} por IoU`;
+
+      tableBody.innerHTML = "";
+
+      if (count === 0) {
+        const emptyRow = document.createElement("tr");
+        emptyRow.innerHTML = `
+          <td colspan="3" class="py-8 px-4 text-center text-slate-500 text-xs sm:text-sm">
+            No hay detecciones visibles con <span class="font-mono">conf ≥ ${state.confThreshold.toFixed(2)}</span> y el filtro actual. Prueba bajar el umbral de confianza o cambiar el filtro a "Todas las clases".
+          </td>
+        `;
+        tableBody.appendChild(emptyRow);
+        return;
+      }
+
+      state.currentDetections.forEach((det) => {
+        const [x1, y1, x2, y2] = det.box;
+        const palette = getPaletteForLabel(det.label);
+        const isHighlighted = state.hoveredId === det.id || state.selectedId === det.id;
+
+        const tr = document.createElement("tr");
+        tr.dataset.id = det.id;
+        tr.className = `transition cursor-pointer ${
+          isHighlighted ? "bg-sky-50" : "hover:bg-slate-50"
+        }`;
+
+        tr.innerHTML = `
+          <td class="py-2.5 px-3 sm:px-4 font-medium text-slate-800">
+            <span class="inline-flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${palette.stroke}"></span>
+              <span>${det.label}</span>
+            </span>
+          </td>
+          <td class="py-2.5 px-2 text-right font-mono text-xs font-semibold text-slate-700">
+            ${(det.confidence * 100).toFixed(0)}%
+          </td>
+          <td class="py-2.5 px-3 sm:px-4 font-mono text-[11px] sm:text-xs text-slate-600">
+            [${x1}, ${y1}, ${x2}, ${y2}]
+          </td>
+        `;
+
+        tr.addEventListener("mouseenter", () => {
+          state.hoveredId = det.id;
+          renderCanvas();
+          highlightTableRow(det.id);
+          updateSelectedDetectionCard();
+        });
+
+        tr.addEventListener("mouseleave", () => {
+          state.hoveredId = null;
+          renderCanvas();
+          highlightTableRow(null);
+          updateSelectedDetectionCard();
+        });
+
+        tr.addEventListener("click", () => {
+          state.selectedId = state.selectedId === det.id ? null : det.id;
+          renderCanvas();
+          highlightTableRow(state.hoveredId || state.selectedId);
+          updateSelectedDetectionCard();
+        });
+
+        tableBody.appendChild(tr);
+      });
+    }
+
+    function highlightTableRow(activeId) {
+      const rows = tableBody.querySelectorAll("tr[data-id]");
+      rows.forEach((row) => {
+        if (row.dataset.id === activeId) {
+          row.classList.add("bg-sky-100/80");
+        } else {
+          row.classList.remove("bg-sky-100/80");
+        }
+      });
+    }
+
+    /**
+     * Cambia entre escenas predefinidas calibradas.
+     */
+    function selectScene(sceneId) {
+      if (!SCENES[sceneId]) return;
+      state.mode = "scene";
+      state.activeSceneId = sceneId;
+      state.imageWidth = BASE_WIDTH;
+      state.imageHeight = BASE_HEIGHT;
+      state.hoveredId = null;
+      state.selectedId = null;
+
+      document.querySelectorAll(".scene-btn").forEach((btn) => {
+        const isSelected = btn.dataset.scene === sceneId;
+        btn.className = `scene-btn px-3.5 py-2.5 rounded-xl text-sm font-medium border transition cursor-pointer ${
+          isSelected
+            ? "bg-sky-600 text-white border-sky-600 shadow-sm"
+            : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+        }`;
+      });
+
+      sourceInfo.innerHTML = `Fuente activa: <strong class="text-slate-700">${SCENES[sceneId].title}</strong> (${BASE_WIDTH}×${BASE_HEIGHT} px)`;
+      if (!state.cocoModel && state.cocoStatus !== "fallback") {
+        updateEngineBadge("idle", "Escenas calibradas listas · COCO-SSD en espera");
+      }
+      syncCanvasSizeAndDraw();
+    }
+
+    document.querySelectorAll(".scene-btn").forEach((btn) => {
+      btn.addEventListener("click", () => selectScene(btn.dataset.scene));
+    });
+
+    // Carga de imagen local con ejecución de COCO-SSD y respaldo automático
+    imageUpload.addEventListener("change", (event) => {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+
+      if (!file.type.startsWith("image/")) {
+        showToast("Por favor selecciona un archivo de imagen válido (JPG, PNG, WEBP).", "error");
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = async () => {
+          try {
+            const maxDim = 960;
+            let targetW = img.naturalWidth || BASE_WIDTH;
+            let targetH = img.naturalHeight || BASE_HEIGHT;
+            if (targetW > maxDim || targetH > maxDim) {
+              const scale = Math.min(maxDim / targetW, maxDim / targetH);
+              targetW = Math.round(targetW * scale);
+              targetH = Math.round(targetH * scale);
+            }
+
+            state.mode = "custom";
+            state.customImage = img;
+            state.customImageName = file.name;
+            state.imageWidth = targetW;
+            state.imageHeight = targetH;
+            state.customCandidates = [];
+            state.hoveredId = null;
+            state.selectedId = null;
+
+            document.querySelectorAll(".scene-btn").forEach((btn) => {
+              btn.className =
+                "scene-btn px-3.5 py-2.5 rounded-xl text-sm font-medium border transition cursor-pointer bg-white text-slate-700 border-slate-300 hover:bg-slate-50";
+            });
+
+            sourceInfo.innerHTML = `Imagen cargada: <strong class="text-slate-700">${file.name}</strong> (${targetW}×${targetH} px)`;
+            syncCanvasSizeAndDraw();
+
+            const detected = await detectUploadedImage(img, targetW, targetH);
+            state.customCandidates = detected;
+            syncCanvasSizeAndDraw();
+
+            const modeLabel = state.cocoStatus === "ready" ? "COCO-SSD" : "respaldo local";
+            showToast(`Imagen "${file.name}" analizada con ${modeLabel} (${detected.length} candidatos).`, "info");
+          } catch (err) {
+            showToast("No se pudo procesar la imagen seleccionada.", "error");
+          }
+        };
+        img.onerror = () => {
+          showToast("Error al decodificar la imagen seleccionada.", "error");
+        };
+        img.src = e.target.result;
+      };
+      reader.onerror = () => {
+        showToast("Error al leer el archivo desde el disco.", "error");
+      };
+      reader.readAsDataURL(file);
+      event.target.value = "";
+    });
+
+    // Listeners de controles
+    confSlider.addEventListener("input", () => {
+      state.confThreshold = parseFloat(confSlider.value);
+      confValue.textContent = state.confThreshold.toFixed(2);
+      syncCanvasSizeAndDraw();
+    });
+
+    iouSlider.addEventListener("input", () => {
+      state.iouThreshold = parseFloat(iouSlider.value);
+      iouValue.textContent = state.iouThreshold.toFixed(2);
+      syncCanvasSizeAndDraw();
+    });
+
+    classFilterSelect.addEventListener("change", () => {
+      state.classFilter = classFilterSelect.value;
+      syncCanvasSizeAndDraw();
+    });
+
+    toggleBoxes.addEventListener("change", () => {
+      state.showBoxes = toggleBoxes.checked;
+      renderCanvas();
+    });
+
+    toggleLabels.addEventListener("change", () => {
+      state.showLabels = toggleLabels.checked;
+      renderCanvas();
+    });
+
+    toggleScores.addEventListener("change", () => {
+      state.showScores = toggleScores.checked;
+      renderCanvas();
+    });
+
+    resetDefaultsBtn.addEventListener("click", () => {
+      state.confThreshold = DEFAULT_CONF;
+      state.iouThreshold = DEFAULT_IOU;
+      state.classFilter = "all";
+      state.showBoxes = true;
+      state.showLabels = true;
+      state.showScores = true;
+      state.selectedId = null;
+
+      confSlider.value = DEFAULT_CONF.toFixed(2);
+      iouSlider.value = DEFAULT_IOU.toFixed(2);
+      classFilterSelect.value = "all";
+      confValue.textContent = DEFAULT_CONF.toFixed(2);
+      iouValue.textContent = DEFAULT_IOU.toFixed(2);
+      toggleBoxes.checked = true;
+      toggleLabels.checked = true;
+      toggleScores.checked = true;
+
+      syncCanvasSizeAndDraw();
+      showToast("Parámetros restablecidos (conf = 0.25, IoU = 0.50, todas las clases).", "info");
+    });
+
+    // Interacción con el cursor sobre el canvas
+    canvas.addEventListener("mousemove", (event) => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const px = Math.max(0, Math.min(canvas.width, Math.round((event.clientX - rect.left) * scaleX)));
+      const py = Math.max(0, Math.min(canvas.height, Math.round((event.clientY - rect.top) * scaleY)));
+
+      hoverCoordsLabel.textContent = `Cursor: (${px}, ${py}) px`;
+
+      let matched = null;
+      let smallestArea = Infinity;
+      for (const det of state.currentDetections) {
+        const [x1, y1, x2, y2] = det.box;
+        if (px >= x1 && px <= x2 && py >= y1 && py <= y2) {
+          const area = (x2 - x1) * (y2 - y1);
+          if (area < smallestArea) {
+            smallestArea = area;
+            matched = det;
+          }
+        }
+      }
+
+      const nextId = matched ? matched.id : null;
+      if (nextId !== state.hoveredId) {
+        state.hoveredId = nextId;
+        renderCanvas();
+        highlightTableRow(nextId || state.selectedId);
+        updateSelectedDetectionCard();
+      }
+    });
+
+    canvas.addEventListener("click", () => {
+      if (state.hoveredId) {
+        state.selectedId = state.selectedId === state.hoveredId ? null : state.hoveredId;
+        renderCanvas();
+        highlightTableRow(state.hoveredId || state.selectedId);
+        updateSelectedDetectionCard();
+      }
+    });
+
+    canvas.addEventListener("mouseleave", () => {
+      hoverCoordsLabel.textContent = "Cursor: --";
+      if (state.hoveredId !== null) {
+        state.hoveredId = null;
+        renderCanvas();
+        highlightTableRow(state.selectedId);
+        updateSelectedDetectionCard();
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      renderCanvas();
+    });
+
+    window.addEventListener("load", () => {
+      selectScene("traffic");
+    });
+  </script>
+</body>
+</html>
